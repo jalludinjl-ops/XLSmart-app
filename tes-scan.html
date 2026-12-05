@@ -1,0 +1,80 @@
+<!DOCTYPE html>
+<html lang="id"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<title>Tes Scan ICCID</title>
+<style>
+body{margin:0;font-family:-apple-system,BlinkMacSystemFont,"Segoe UI",Arial,sans-serif;background:#0f1230;color:#fff;padding:14px;max-width:560px;margin:auto}
+h1{font-size:18px;margin:4px 0 2px}p{font-size:13px;color:#b9bdf0;margin:4px 0 10px;line-height:1.5}
+.fr{position:relative;border-radius:16px;overflow:hidden;background:#050914}
+video{display:block;width:100%;height:42vh;object-fit:cover}
+.g{position:absolute;left:6%;right:6%;top:36%;height:28%;border:2px solid #58e1ff;border-radius:12px}
+#st{font-size:13px;margin:10px 0;color:#e8f0ff}
+button{font:inherit;font-weight:700;border:0;border-radius:12px;padding:12px 14px;background:#fff;color:#1F22A3;margin:0 6px 6px 0}
+.res{background:#fff;color:#1c1f4a;border-radius:12px;padding:10px 12px;margin:8px 0}
+.res b{font-family:ui-monospace,Menlo,monospace;font-size:16px;word-break:break-all}
+.res small{display:block;color:#5A5DB8;margin-top:4px;font-size:12px}
+.ok{color:#127a3e;font-weight:700}.no{color:#C0264F;font-weight:700}
+</style></head><body>
+<h1>Tes scan ICCID</h1>
+<p>Arahkan ke barcode garis di bawah tulisan 8962… Hasil mentah muncul di bawah. Tidak ada yang disimpan.</p>
+<div class="fr"><video id="v" autoplay muted playsinline></video><div class="g"></div></div>
+<div id="st">Menyiapkan…</div>
+<button id="sw" type="button">Ganti kamera</button><button id="cl" type="button">Hapus hasil</button>
+<div id="out"></div>
+<script src="https://unpkg.com/@zxing/library@0.21.3/umd/index.min.js" crossorigin="anonymous" onerror="window.__zxFail=1"></script>
+<script>
+const $=id=>document.getElementById(id);
+let facing='environment',stream=null,timer=null,last='',lastAt=0;
+function analyze(raw){
+ const d=String(raw).replace(/\D/g,'');
+ if(/^89\d{16,18}$/.test(d))return {ok:1,txt:'ICCID terbaca ('+d.length+' digit). 6 angka akhir: '+d.slice(-6)};
+ if(/^0?8\d{8,12}$/.test(d)||/^62?8\d{8,12}$/.test(d))return {ok:1,txt:'Seperti nomor HP. 6 angka akhir: '+d.slice(-6)};
+ return {ok:0,txt:'Terbaca, tapi bukan ICCID/nomor HP biasa ('+d.length+' digit)'};
+}
+function show(raw,fmt){
+ const a=analyze(raw),n=new Date(),t=n.toLocaleTimeString('id-ID'),div=document.createElement('div');
+ div.className='res';
+ const b=document.createElement('b');b.textContent=raw;
+ const s=document.createElement('small');s.innerHTML='<span class="'+(a.ok?'ok':'no')+'"></span>';
+ s.firstChild.textContent=a.txt;
+ const s2=document.createElement('small');s2.textContent='Pembaca: '+fmt+' · '+t;
+ div.append(b,s,s2);$('out').prepend(div);
+ try{navigator.vibrate&&navigator.vibrate(60)}catch(e){}
+}
+async function start(){
+ const st=$('st'),v=$('v');
+ if(!navigator.mediaDevices||!navigator.mediaDevices.getUserMedia){st.textContent='Kamera tidak tersedia. Buka lewat https di Safari/Chrome.';return}
+ try{
+  stop();
+  stream=await navigator.mediaDevices.getUserMedia({audio:false,video:{facingMode:{ideal:facing},width:{ideal:1920},height:{ideal:1080}}});
+  v.srcObject=stream;await v.play();
+ }catch(e){st.textContent='Izin kamera ditolak atau gagal: '+(e&&e.name||e);return}
+ let det=null,zx=null,fmts=[];
+ if(window.BarcodeDetector){try{det=new BarcodeDetector()}catch(e){}}
+ if(window.ZXing&&ZXing.MultiFormatReader){
+  const h=new Map(),F=ZXing.BarcodeFormat;
+  h.set(ZXing.DecodeHintType.TRY_HARDER,true);
+  h.set(ZXing.DecodeHintType.POSSIBLE_FORMATS,[F.QR_CODE,F.CODE_128,F.CODE_39,F.EAN_13,F.EAN_8,F.ITF,F.UPC_A,F.UPC_E,F.DATA_MATRIX].filter(Boolean));
+  zx=new ZXing.MultiFormatReader();zx.setHints(h);
+ }
+ st.textContent='Pembaca aktif: '+(det?'bawaan browser':'')+(det&&zx?' + ':'')+(zx?'ZXing':'')+((det||zx)?'':'TIDAK ADA (pustaka gagal dimuat, cek internet)');
+ const c=document.createElement('canvas'),x=c.getContext('2d',{willReadFrequently:true});
+ const loop=async()=>{
+  if(!stream)return;
+  if(v.videoWidth){
+   c.width=v.videoWidth;c.height=v.videoHeight;x.drawImage(v,0,0,c.width,c.height);
+   let raw='',fmt='';
+   if(det){try{const r=await det.detect(c);if(r&&r[0]){raw=r[0].rawValue;fmt='bawaan ('+r[0].format+')'}}catch(e){}}
+   if(!raw&&zx){try{const r=zx.decode(new ZXing.BinaryBitmap(new ZXing.HybridBinarizer(new ZXing.HTMLCanvasElementLuminanceSource(c))));raw=r.getText();fmt='ZXing'}catch(e){}}
+   const now=Date.now();
+   if(raw&&(raw!==last||now-lastAt>2500)){last=raw;lastAt=now;show(raw,fmt)}
+  }
+  timer=setTimeout(loop,180);
+ };
+ loop();
+}
+function stop(){clearTimeout(timer);if(stream){stream.getTracks().forEach(t=>t.stop());stream=null}}
+$('sw').onclick=()=>{facing=facing==='environment'?'user':'environment';start()};
+$('cl').onclick=()=>{$('out').textContent='';last=''};
+window.addEventListener('load',start);
+</script></body></html>
